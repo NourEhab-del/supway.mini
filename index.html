@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Sapway Mini - Server Pro</title>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
+    <style>
+        body { margin: 0; background: #000; overflow: hidden; touch-action: none; font-family: sans-serif; }
+        canvas { display: block; background: linear-gradient(#1e3799, #000); }
+        #ui-layer { position: absolute; top: 0; width: 100%; padding: 10px; z-index: 100; pointer-events: none; }
+        .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
+        input, button { pointer-events: auto; border-radius: 8px; border: none; font-weight: bold; }
+        input { width: 90px; padding: 10px; background: #222; color: #fff; border: 2px solid #fbbf24; }
+        button { padding: 10px 15px; background: #fbbf24; color: #000; cursor: pointer; }
+        .stats { color: #fff; font-size: 16px; text-shadow: 2px 2px #000; background: rgba(0,0,0,0.4); padding: 5px 10px; border-radius: 5px; }
+        #room-status { color: #00ffcc; font-size: 12px; text-align: center; display: none; background: rgba(0,0,0,0.6); padding: 5px; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="row">
+            <div>
+                <input type="number" id="room-id" placeholder="رقم الغرفة">
+                <button onclick="joinRoom()">دخول 🌐</button>
+            </div>
+            <button onclick="location.reload()" style="background:#ff4757; color:#fff;">إعادة 🔄</button>
+        </div>
+        <div class="row">
+            <div class="stats">💰 عملات: <span id="c-val">0</span></div>
+            <div class="stats">🏆 سكور: <span id="s-val">0</span></div>
+        </div>
+        <div id="room-status">متصل بالسيرفر.. اللاعبين: <span id="p-count">1</span></div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    // --- إعدادات السيرفر (Firebase) الخاصة بك يا نور ---
+    const firebaseConfig = {
+        apiKey: "AIzaSyDoCMDDboGlgvcqPrKe0iu04Y1xnjAntro",
+        authDomain: "haker-2444d.firebaseapp.com",
+        databaseURL: "https://haker-2444d-default-rtdb.firebaseio.com",
+        projectId: "haker-2444d",
+        storageBucket: "haker-2444d.firebasestorage.app",
+        messagingSenderId: "213330360128",
+        appId: "1:213330360128:web:e54da80e7f8d729ce62ca5"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    const myId = "Nour_" + Math.floor(Math.random() * 9999); // اسمك الفريد في السيرفر
+    let currentRoom = null;
+    let playersData = {};
+
+    function joinRoom() {
+        let rId = document.getElementById('room-id').value;
+        if(!rId) return alert("اكتب رقم الغرفة!");
+        currentRoom = rId;
+        document.getElementById('room-status').style.display = 'block';
+
+        // الاستماع لحركات اللاعبين الآخرين من السيرفر
+        db.ref('rooms/' + rId + '/players').on('value', (snap) => {
+            playersData = snap.val() || {};
+            let count = Object.keys(playersData).length;
+            document.getElementById('p-count').innerText = count;
+        });
+
+        // مسح بياناتك عند الخروج
+        window.onbeforeunload = () => { if(currentRoom) db.ref('rooms/' + currentRoom + '/players/' + myId).remove(); };
+        alert("أنت الآن في الغرفة " + rId + " - حركاتك منقولة للسيرفر");
+    }
+
+    // --- إعدادات محرك اللعبة ---
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    let score = 0, coins = parseInt(localStorage.getItem('nor_coins')) || 0;
+    let lane = 1, playerX = canvas.width/2;
+    let isJumping = false, jumpY = 0, jumpTimer = 0;
+    let isSliding = false, slideTimer = 0;
+    let obstacles = [], speed = 5, spawnTimer = 0;
+
+    document.getElementById('c-val').innerText = coins;
+
+    // تحكم Swipe
+    let sX, sY;
+    canvas.addEventListener('touchstart', e => { sX = e.touches[0].clientX; sY = e.touches[0].clientY; });
+    canvas.addEventListener('touchend', e => {
+        let dX = e.changedTouches[0].clientX - sX;
+        let dY = e.changedTouches[0].clientY - sY;
+        if(Math.abs(dX) > Math.abs(dY)) {
+            if(dX > 40 && lane < 2) lane++;
+            if(dX < -40 && lane > 0) lane--;
+        } else {
+            if(dY < -40 && !isJumping && !isSliding) { isJumping = true; jumpTimer = 40; }
+            if(dY > 40 && !isSliding && !isJumping) { isSliding = true; slideTimer = 50; }
+        }
+    });
+
+    // دالة الرسم الموحدة
+    function drawModel(x, y, color, sliding, jY, alpha = 1) {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(x, y - jY);
+        let h = sliding ? 15 : 65;
+        ctx.fillStyle = color;
+        ctx.fillRect(-15, -h, 30, h); // الجسم
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(0, -h-10, 12, 0, Math.PI*2); ctx.fill(); // الرأس
+        ctx.restore();
+    }
+
+    function update() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // تحديث حركاتك
+        if(isJumping) { jumpTimer--; jumpY = Math.sin((40-jumpTimer)/40*Math.PI)*130; if(jumpTimer<=0){isJumping=false; jumpY=0;} }
+        if(isSliding) { slideTimer--; if(slideTimer<=0) isSliding=false; }
+
+        // رسم الطريق
+        ctx.fillStyle = '#2c3e50';
+        ctx.beginPath(); ctx.moveTo(canvas.width/2-20, 0.4*canvas.height); ctx.lineTo(0, canvas.height); ctx.lineTo(canvas.width, canvas.height); ctx.lineTo(canvas.width/2+20, 0.4*canvas.height); ctx.fill();
+
+        // 1. إرسال حركاتك للسيرفر (نقل المكان، النط، الزحلقة)
+        if(currentRoom) {
+            db.ref('rooms/' + currentRoom + '/players/' + myId).update({
+                l: lane, jy: jumpY, s: isSliding, sc: score, ts: Date.now()
+            });
+
+            // 2. استقبال ورسم الأصحاب من السيرفر
+            Object.keys(playersData).forEach(id => {
+                if(id !== myId) {
+                    let p = playersData[id];
+                    // لو اللاعب بقاله 4 ثواني مبعتش بيانات، نمسحه (Disconnected)
+                    if(Date.now() - p.ts > 4000) return;
+                    
+                    let targetX = (p.l===0?canvas.width*0.22:p.l===1?canvas.width/2:canvas.width*0.78);
+                    drawModel(targetX, canvas.height-60, '#2ecc71', p.s, p.jy, 0.7); // الصاحب لونه أخضر
+                }
+            });
+        }
+
+        // 3. رسمك إنت (اللاعب الأزرق)
+        let myTargetX = (lane===0?canvas.width*0.22:lane===1?canvas.width/2:canvas.width*0.78);
+        playerX += (myTargetX - playerX) * 0.15;
+        drawModel(playerX, canvas.height-60-jumpY, '#3498db', isSliding, 0, 1);
+
+        // العقبات (نفس المنطق القوي)
+        spawnTimer--;
+        if(spawnTimer <= 0) {
+            let t = ['🚍', '🚧', '🚗'][Math.floor(Math.random()*3)];
+            obstacles.push({ lane: Math.floor(Math.random()*3), z: 0, char: t, isTall: t==='🚍' });
+            spawnTimer = 45;
+        }
+
+        obstacles.forEach((obs, i) => {
+            obs.z += speed;
+            let p = obs.z / 300;
+            let x = canvas.width/2 + (obs.lane-1)*(canvas.width*0.45*p);
+            let y = (0.4*canvas.height) + (canvas.height*0.6)*p;
+            ctx.font = (20 + 130*p) + "px Arial"; ctx.textAlign = "center";
+            ctx.fillText(obs.char, x, y);
+
+            if(p > 0.9 && p < 0.97 && Math.abs(x - playerX) < 35) {
+                let safe = (obs.isTall && isSliding) || (!obs.isTall && isJumping && jumpY > 60);
+                if(!safe) {
+                    localStorage.setItem('nor_coins', coins + Math.floor(score/10));
+                    location.reload();
+                }
+            }
+            if(y > canvas.height + 50) { 
+                obstacles.splice(i,1); score+=10; 
+                document.getElementById('s-val').innerText = score;
+                document.getElementById('c-val').innerText = coins + Math.floor(score/10);
+            }
+        });
+        requestAnimationFrame(update);
+    }
+    update();
+</script>
+</body>
+</html>
